@@ -1,0 +1,27 @@
+name: selfcare_app
+description: 자기관리 루틴 Flutter 앱 — 한국어 자연어 요청을 시각 기반 일정으로 변환한다.
+publish_to: "none"
+version: 0.1.0
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  # 상태관리 — 웹/React 경험자에게 가장 진입장벽이 낮은 선택.
+  provider: ^6.1.2
+  # 결정적 ID(UUID v4) 생성.
+  uuid: ^4.4.0
+  # 날짜/시각 포매팅.
+  intl: ^0.19.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true

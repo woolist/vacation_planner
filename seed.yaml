@@ -1,0 +1,156 @@
+goal: |
+  퇴사 후 휴식 기간 동안 규칙적인 자기관리 루틴을 지키기 위해,
+  한국어 자연어 요청을 입력받아 AI가 사용자 지정 기간의 시각 기반 일정 스케줄을 생성하고,
+  이를 타임라인으로 표시하며 OS 로컬 푸시 알림과 완료 체크+메모 기록,
+  Firebase 동기화, 달성률 대시보드, 수동 일정 편집까지 제공하는
+  Flutter 모바일 앱(iOS 우선, Android 병행)을 만든다.
+  Phase 2: 임계치 기반 AI 재조정 제안.
+task_type: code
+brownfield_context:
+  project_type: greenfield
+  context_references: []
+  existing_patterns: []
+  existing_dependencies: []
+constraints:
+- Flutter(Dart) 프레임워크 사용, iOS 우선 테스트 및 Android 병행
+- AI 제공자 후보 — OpenAI / Anthropic Claude / Google Gemini. Phase 1 초기 기본 제공자는 OpenAI로 시작한다. Phase 1 개발 중 실험 기준 (a) 한국어 자연어→시각 기반 스케줄 변환 정확도 ≥90% (b) 평균 응답 지연 <5s (c) 1회 호출 비용 기록 으로 최종 제공자를 선정한 뒤 기본값을 교체한다. Plan.ai_provider 필드에는 호출 당시 사용된 제공자가 항상 기록된다
+- Phase 1 동안 모든 AI 호출은 provider-agnostic 인터페이스(AIProvider abstract class) 뒤에 격리
+- 로컬 우선 저장은 SQLite·Hive·ObjectBox·Drift 중 하나를 Phase 1 개발 초기에 선택. 클라우드는 Firebase(Firestore + Firebase Auth)
+- 인증은 Firebase Auth 익명 인증으로 시작하여 이메일·소셜 신원을 Firebase에 저장하지 않는다(인증 계층의 익명성). 단, AI 제공자에는 사용자 메모 원문이 그대로 전송되므로 AI 호출 데이터는 익명화되지 않는다. 공개 전환 시 로그인 계정으로 마이그레이션한다
+- 푸시 알림은 OS 로컬 스케줄러(iOS UNUserNotificationCenter, Android AlarmManager 또는 WorkManager) 기반
+- 오프라인에서 일정 확인·완료 체크·메모/기분 입력이 작동해야 하며, AI 호출과 Firebase 동기화는 온라인 복귀 시 큐에서 처리한다
+- 동기화 충돌 해결 전략 — Firebase 동기화 중 동일 레코드에 대한 양쪽 변경이 충돌하면 updated_at 타임스탬프가 더 최신인 쪽을 채택한다(last-write-wins). sync_status='conflict'는 일시 표시 상태이며 충돌 해결 완료 시 'synced'로 갱신된다
+- 앱 자체 잠금·생체 인증 없음(OS 기기 잠금에 의존)
+- 모든 Activity는 start_time·end_time 필드 필수(시각 기반 스케줄)
+- 활동마다 개별 푸시 알림(묶음 알림 또는 Quiet Hours 별도 기능 없음)
+- 수면 시간 처리는 AI가 자연어 요청에서 취침·기상 시각을 추출하고, 명시되지 않으면 기본값 23:00–07:00을 사용해 해당 구간에 활동을 배치하지 않는다. 사용자는 수동 편집 또는 새로운 자연어 명령으로 수면 시간대를 변경할 수 있다
+- 카테고리 라벨 일관성 규칙 — 첫 Plan에서 AI가 추출한 카테고리 라벨 집합은 UserCategoryRegistry에 저장된다. 이후 Plan AI 호출 시 시스템 프롬프트에 기존 라벨 목록을 전달하고 의미상 동일한 활동에 대해서는 기존 라벨을 재사용하도록 강제한다. 의미상 새로운 활동에 한해서만 신규 라벨이 추가되며 기존 라벨의 의미 재정의는 불가하다
+- UserProgress 갱신 정책 — 체크인 시 증분 갱신은 잠정값으로 기록되고, 매일 로컬 00:01 전체 재계산이 권위값으로 잠정값을 덮어쓴다. 대시보드는 잠정값이 있을 경우 잠정값을 우선 표시하되 권위값 갱신 시 자동 갱신된다
+- Phase 1에서 AI 호출은 '계획 생성' 1종으로 한정한다. Phase 2에서 '재조정 제안 생성' 호출이 추가된다
+- 데이터 모델 모든 엔티티에 user_id 필드를 처음부터 포함(공개 가능성 대비)
+- 모든 동기 대상 엔티티(Activity, Plan, UserProgress, AIAdjustmentSuggestion, UserCategoryRegistry)는 sync_status 필드를 포함한다
+- 월간 AI 호출 비용 상한 없음
+- 개발 마감 기한 없음(학습 목적 우선)
+- 명시적 범위 밖 — iPhone-only 네이티브(Swift) 코드 경로, 웹/PWA 단독 배포, iCloud 단독 동기화
+acceptance_criteria:
+- 한국어 자연어 입력으로 AI가 사용자 지정 기간에 대해 start_time/end_time이 있는 시각 기반 Activity 목록을 빠짐없이 생성한다
+- 생성된 Activity가 타임라인/캘린더 UI에 시각순으로 렌더링된다
+- 각 Activity의 start_time 기준 ±1분 이내에 OS 로컬 푸시 알림이 개별 트리거된다
+- 활동의 status·memo·mood 필드를 업데이트하여 완료 체크와 피드백을 입력할 수 있다
+- 온라인 상태에서 새로운 변경은 30초 이내에 Firestore에 반영되고, 오프라인 입력은 온라인 복귀 후 30초 이내에 동기화된다
+- 동기화 중 동일 레코드 충돌 시 updated_at이 더 최신인 쪽이 채택되며, 충돌 해결 후 sync_status가 'synced'로 갱신된다
+- 월간 달성률을 0–100% 정수 퍼센트로 대시보드에 표시한다(UserProgress 기반)
+- 사용자가 Activity를 직접 추가·수정·삭제할 수 있다(AI 호출 없이 즉시 반영)
+- 네트워크 없이 일정 조회 및 완료 체크가 작동한다
+- 첫 Plan에서 추출된 카테고리 라벨이 UserCategoryRegistry에 저장되고, 이후 Plan AI 호출 시 기존 라벨이 시스템 프롬프트에 포함되어 의미상 동일한 활동에 재사용된다
+- UserProgress는 매일 로컬 시각 00:01에 전체 재계산되고, 체크인 시 daily_completion_rate·consecutive_fail_days·category_completion_map이 잠정값으로 즉시 증분 갱신된다
+- Phase 2에서 다음 3개 임계치 중 어느 하나라도 충족 시 AIAdjustmentSuggestion 레코드가 생성된다 (a) 연속 3일 이상 일일 달성률 < 50% (b) 7일 이동 달성률 < 60% (c) 특정 카테고리 30일 달성률이 전체 평균보다 20%p 이상 낮음. 사용자가 approval_status를 approved로 바꾸기 전까지 Activity는 변경되지 않는다
+ontology_schema:
+  name: SelfCareRoutineDomain
+  description: 자기관리 루틴 앱의 도메인 모델 — Activity, Plan, UserProgress, AIAdjustmentSuggestion, UserCategoryRegistry 다섯 엔티티
+  entities:
+  - name: Activity
+    description: 자연어 계획에서 생성된 시각 기반 단위 활동
+    fields:
+    - {name: id, type: string, description: 활동 고유 식별자(UUID), required: true}
+    - {name: user_id, type: string, description: 사용자 식별자, required: true}
+    - {name: plan_id, type: string, description: 소속 Plan 식별자, required: true}
+    - {name: day, type: string, description: 활동 날짜(YYYY-MM-DD), required: true}
+    - {name: start_time, type: string, description: 시작 시각(HH:mm, 24시간), required: true}
+    - {name: end_time, type: string, description: 종료 시각(HH:mm, 24시간), required: true}
+    - {name: title, type: string, description: 활동 제목, required: true}
+    - {name: category_label, type: string, description: UserCategoryRegistry에 존재하는 라벨, required: true}
+    - {name: status, type: enum(pending|completed|skipped), description: 활동 완료 상태, required: true}
+    - {name: memo, type: string, description: 완료 후 사용자 피드백 메모, required: false}
+    - {name: mood, type: enum(very_bad|bad|neutral|good|very_good), description: 완료 시 기분·컨디션, required: false}
+    - {name: sync_status, type: enum(synced|pending|conflict), description: Firebase 동기화 상태, required: true}
+    - {name: created_at, type: timestamp_iso8601, description: 생성 타임스탬프, required: true}
+    - {name: updated_at, type: timestamp_iso8601, description: 최종 수정 타임스탬프(충돌 해결 기준), required: true}
+  - name: Plan
+    description: 사용자가 자연어로 요청한 단일 계획(자연어 요청 1건당 1개)
+    fields:
+    - {name: id, type: string, description: 계획 식별자(UUID), required: true}
+    - {name: user_id, type: string, description: 사용자 식별자, required: true}
+    - {name: request_text, type: string, description: 사용자가 입력한 자연어 계획 요청 원문, required: true}
+    - {name: start_date, type: string, description: 계획 기간 시작일(YYYY-MM-DD), required: true}
+    - {name: end_date, type: string, description: 계획 기간 종료일(YYYY-MM-DD), required: true}
+    - {name: sleep_start_time, type: string, description: '추출 또는 기본값 추론된 취침 시각(HH:mm). 기본값 23:00', required: true}
+    - {name: sleep_end_time, type: string, description: '추출 또는 기본값 추론된 기상 시각(HH:mm). 기본값 07:00', required: true}
+    - {name: ai_provider, type: enum(openai|anthropic|google), description: 호출 당시 사용된 AI 제공자, required: true}
+    - {name: sync_status, type: enum(synced|pending|conflict), description: Firebase 동기화 상태, required: true}
+    - {name: created_at, type: timestamp_iso8601, description: 생성 타임스탬프, required: true}
+    - {name: updated_at, type: timestamp_iso8601, description: 최종 수정 타임스탬프(충돌 해결 기준), required: true}
+  - name: UserProgress
+    description: 사용자별 달성률 지표. 체크인 시 잠정값 증분 갱신, 일일 00:01 권위값 전체 재계산
+    fields:
+    - {name: user_id, type: string, description: 사용자 식별자, required: true}
+    - {name: as_of_date, type: string, description: 집계 기준일(YYYY-MM-DD), required: true}
+    - {name: daily_completion_rate, type: number, description: 당일 달성률(0.0~1.0), required: true}
+    - {name: weekly_completion_rate, type: number, description: 직전 7일 이동 달성률(0.0~1.0), required: true}
+    - {name: monthly_completion_rate, type: number, description: 직전 30일 이동 달성률(0.0~1.0, 목표 ≥0.8), required: true}
+    - {name: consecutive_fail_days, type: integer, description: '연속 미달성 일수(일 달성률 < 0.5 기준)', required: true}
+    - name: category_completion_map
+      type: 'map<category_label_string, completion_rate_number(0.0~1.0)>'
+      description: 카테고리 라벨을 키, 30일 달성률을 값으로 가지는 매핑(편향 감지용)
+      required: true
+    - {name: is_provisional, type: boolean, description: '체크인 증분으로 갱신된 잠정값 여부(true)·일일 권위값 여부(false)', required: true}
+    - {name: last_recomputed_at, type: timestamp_iso8601, description: 마지막 전체 재계산 시각, required: true}
+    - {name: sync_status, type: enum(synced|pending|conflict), description: Firebase 동기화 상태, required: true}
+    - {name: updated_at, type: timestamp_iso8601, description: 최종 수정 타임스탬프, required: true}
+  - name: AIAdjustmentSuggestion
+    description: 'Phase 2: 임계치 초과 시 AI가 생성하는 계획 재조정 제안. 사용자 승인 후에만 Activity가 변경된다'
+    fields:
+    - {name: id, type: string, description: 제안 식별자(UUID), required: true}
+    - {name: user_id, type: string, description: 사용자 식별자, required: true}
+    - {name: plan_id, type: string, description: 대상 Plan 식별자, required: true}
+    - {name: suggestion_type, type: enum(reduce_load|shift_time|rebalance_category), description: 제안 유형, required: true}
+    - {name: threshold_violated, type: enum(consecutive_fail|weekly_below_60|category_bias), description: 트리거된 임계치, required: true}
+    - name: proposed_changes
+      type: 'array<object{activity_id:string, new_start_time?:string(HH:mm), new_end_time?:string(HH:mm), new_status?:enum(pending|skipped), delete?:boolean}>'
+      description: 변경 대상 Activity별 새 값. 미지정 필드는 기존 값 유지
+      required: true
+    - {name: approval_status, type: enum(pending|approved|rejected), description: 사용자 결정 상태, required: true}
+    - {name: sync_status, type: enum(synced|pending|conflict), description: Firebase 동기화 상태, required: true}
+    - {name: created_at, type: timestamp_iso8601, description: 제안 생성 타임스탬프, required: true}
+    - {name: updated_at, type: timestamp_iso8601, description: 최종 수정 타임스탬프, required: true}
+    - {name: decided_at, type: timestamp_iso8601, description: 사용자 결정 타임스탬프, required: false}
+  - name: UserCategoryRegistry
+    description: 사용자별 카테고리 라벨 사전. 첫 Plan AI 추출 시 채워지고 이후 Plan의 AI 시스템 프롬프트에 포함되어 라벨 재사용을 강제한다
+    fields:
+    - {name: user_id, type: string, description: 사용자 식별자, required: true}
+    - name: categories
+      type: 'array<object{label:string, first_seen_plan_id:string, first_seen_at:timestamp_iso8601}>'
+      description: 사용자 단위 카테고리 라벨 목록(추가 전용)
+      required: true
+    - {name: sync_status, type: enum(synced|pending|conflict), description: Firebase 동기화 상태, required: true}
+    - {name: updated_at, type: timestamp_iso8601, description: 최종 수정 타임스탬프, required: true}
+evaluation_principles:
+- {name: routine_adherence, description: 월간 활동 달성률이 80% 이상을 유지하는지 측정, weight: 1.0}
+- {name: offline_reliability, description: 네트워크 없이 일정 확인·완료 체크·푸시 알림이 정상 작동하는지 검증, weight: 0.9}
+- {name: ai_plan_quality, description: AI가 자연어 요청을 정확히 해석하여 시각 기반 활동 스케줄을 빠짐없이 생성하는지 평가, weight: 0.9}
+- {name: data_persistence, description: Firebase 동기화로 데이터 유실 없이 보존되고 last-write-wins 충돌 해결이 정확히 동작하는지 검증, weight: 0.85}
+- {name: push_notification_accuracy, description: 모든 Activity의 start_time에 ±1분 이내 개별 푸시 알림이 트리거되는지 확인, weight: 0.85}
+- {name: checkin_feedback_completeness, description: 완료 체크·memo·mood 입력 흐름이 매끄럽고 누락 없이 기록되는지 평가, weight: 0.8}
+- {name: manual_edit_flexibility, description: 사용자가 Activity를 자유롭게 추가·수정·삭제할 수 있는지 검증, weight: 0.75}
+- {name: dashboard_accuracy, description: 달성률 대시보드가 잠정값·권위값 정책에 따라 올바르게 표시되는지 평가, weight: 0.75}
+- {name: ai_provider_abstraction, description: AI 제공자를 provider-agnostic 인터페이스 뒤에 격리해 교체 가능하게 설계되었는지 평가, weight: 0.6}
+- {name: category_consistency, description: 카테고리 라벨이 UserCategoryRegistry를 통해 Plan 간 일관성 유지되는지 검증, weight: 0.6}
+exit_conditions:
+- name: phase1_mvp_complete
+  description: Phase 1 MVP 전체 사이클이 단일 Flutter 앱에서 작동한다
+  criteria: 자연어 입력→AI 계획(Plan) 생성→Activity 목록 생성→타임라인 표시→start_time ±1분 푸시 알림→완료 체크+memo/mood 입력→Firebase 동기화(온라인 30초 이내, 충돌 시 last-write-wins)→UserProgress 잠정값/권위값 기반 달성률 대시보드→수동 편집이 모두 작동하고 오프라인에서 일정 조회·완료 체크가 가능하며 UserCategoryRegistry가 Plan 간 카테고리 일관성을 유지한다
+- name: phase2_ai_readjustment
+  description: AIAdjustmentSuggestion 기반 재조정 흐름이 작동한다
+  criteria: 연속 3일 일일 달성률 <50% 또는 7일 이동 달성률 <60% 또는 30일 카테고리 달성률이 전체 평균보다 20%p 이상 낮을 때 AIAdjustmentSuggestion이 생성되고 사용자가 approval_status=approved로 바꾼 경우에만 Activity가 갱신된다
+- name: critical_failure
+  description: 핵심 데이터 무결성 실패로 워크플로우를 중단
+  criteria: 오프라인 체크인 데이터가 온라인 복귀 시 동기화되지 않거나 last-write-wins 정책이 의도와 반대로 작동하여 사용자 최신 입력이 유실되는 경우
+metadata:
+  seed_id: seed_562755439642
+  version: 1.0.0
+  ambiguity_score: 0.132
+  qa_score: 0.88
+  qa_threshold: 0.90
+  qa_acceptance: below_threshold_accepted_by_user
+  interview_id: interview_20260528_052113
+  parent_seed_id: null
